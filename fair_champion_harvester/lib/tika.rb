@@ -1,5 +1,13 @@
 module FAIRChampionHarvester
   class Tika
+    # Hard ceiling, in seconds, on the whole call to the Tika service.
+    # --connect-timeout only bounds connecting: without --max-time, a Tika
+    # service that stalls on a file (large or malformed documents) keeps curl,
+    # and the calling Puma thread, waiting forever. Configurable via
+    # TIKA_TIMEOUT_SECONDS.
+    TIMEOUT_SECONDS = ENV.fetch("TIKA_TIMEOUT_SECONDS", 60).to_i
+    CURL_TIMED_OUT = 28 # curl's exit status when --max-time is exceeded
+
     @seen_digests = Set.new
 
     def self.do_tika(meta, body)
@@ -18,6 +26,7 @@ module FAIRChampionHarvester
 
       stdout, stderr, status = Open3.capture3(
         "curl", "--silent", "--show-error", "--connect-timeout", "10",
+        "--max-time", TIMEOUT_SECONDS.to_s,
         "-T", file.path,
         "--header", "Accept: application/rdf+xml",
         FAIRChampionHarvester::Utils::TikaCommand
@@ -25,6 +34,10 @@ module FAIRChampionHarvester
       file.close
       file.unlink # deletes the temp file
 
+      if status.exitstatus == CURL_TIMED_OUT
+        meta.comments << "WARN: Apache Tika did not answer within #{TIMEOUT_SECONDS}s — skipping.\n"
+        return
+      end
       unless status.success?
         meta.comments << "WARN: Tika curl call failed (exit #{status.exitstatus}): #{stderr.strip}\n"
         return

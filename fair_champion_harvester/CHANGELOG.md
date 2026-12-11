@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-11
+
+### Fixed
+
+- **The two remaining external steps without a time limit could wedge a test server.** Kellogg's Distiller (`rdf serialize --input-format rdfa`, `distiller.rb`) ran with no limit at all, and the Apache Tika call (`curl`, `tika.rb`) only had `--connect-timeout`, so a pathological page or a stalled Tika service held the calling Puma thread, and leaked a child process, forever. tests.ostrails.eu has 6 request slots (2 workers × 3 threads) and Puma's `worker_timeout` does not free a single stuck thread, so a few of these froze the whole server until its container was restarted (as on 2026-12-11) — the same failure mode as the 2026-08 extruct outage fixed in 0.1.16, which left these two steps unbounded.
+  - The Distiller now runs under the `timeout` coreutil (`-k 5`, default 30 s, `DISTILLER_TIMEOUT_SECONDS`), as argv rather than a shell string (as extruct has done since 0.1.16), with its temp file always removed; a timeout adds a `WARN` comment and the step is skipped.
+  - The Tika `curl` call now has `--max-time` (default 60 s, `TIKA_TIMEOUT_SECONDS`); a timeout adds a `WARN` comment and the step is skipped.
+  - New `spec/subprocess_timeouts_spec.rb`, including two real-process checks (a Distiller that sleeps; a Tika endpoint that accepts but never answers). Against 0.1.19 the first blocked for its full 30 s sleep and the second hung until killed.
+
+Diagnosed and requested by the project lead (after restarting the wedged tests.ostrails.eu container).
+
 ## [0.1.19] - 2026-09-30
 
 ### Fixed
